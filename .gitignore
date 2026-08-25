@@ -1,0 +1,24 @@
+# Byte-compiled / optimized files
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Virtual environments
+.venv/
+venv/
+ENV/
+env/
+
+# Pytest / Tooling cache
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Environment variable configs (secrets)
+.env
+
+# IDE & OS files
+.DS_Store
+.vscode/
+.idea/
+*.swp
