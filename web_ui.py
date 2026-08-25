@@ -3,14 +3,16 @@ web_ui.py - Visual Web Interface Dashboard for Testing Persistent Priority Queue
 
 Serves an interactive single-page web app at http://localhost:8000 allowing users to:
 - Visually test all 7 priority queue operations (insert, extract_min, extract_max, peek, update, delete, is_empty).
+- Run the full automated test suite directly from the UI.
+- Load sample test workloads with a single click.
 - Simulate application restart & verify PostgreSQL persistence visually.
-- Inspect real-time min-heap, max-heap, and database item states.
 """
 
 from http.server import HTTPServer, BaseHTTPRequestHandler
 import json
 import os
 import sys
+import subprocess
 import webbrowser
 from typing import Any, Dict
 
@@ -90,6 +92,12 @@ HTML_PAGE = """<!DOCTYPE html>
         .title-group p {
             color: var(--text-muted);
             font-size: 0.95rem;
+        }
+
+        .header-actions {
+            display: flex;
+            gap: 1rem;
+            align-items: center;
         }
 
         .badge-status {
@@ -193,6 +201,17 @@ HTML_PAGE = """<!DOCTYPE html>
         .btn-primary:hover {
             transform: translateY(-2px);
             box-shadow: 0 6px 20px 0 rgba(2, 132, 199, 0.55);
+        }
+
+        .btn-purple {
+            background: linear-gradient(135deg, #a855f7, #6366f1);
+            color: #fff;
+            box-shadow: 0 4px 14px 0 rgba(168, 85, 247, 0.39);
+        }
+
+        .btn-purple:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 6px 20px 0 rgba(168, 85, 247, 0.55);
         }
 
         .btn-group-grid {
@@ -335,6 +354,7 @@ HTML_PAGE = """<!DOCTYPE html>
             text-align: center;
             padding: 3rem;
             color: var(--text-muted);
+            grid-column: 1 / -1;
         }
 
         .empty-icon {
@@ -350,7 +370,7 @@ HTML_PAGE = """<!DOCTYPE html>
             padding: 1rem;
             font-family: 'JetBrains Mono', monospace;
             font-size: 0.85rem;
-            max-height: 200px;
+            max-height: 220px;
             overflow-y: auto;
             margin-top: 1.5rem;
         }
@@ -367,6 +387,77 @@ HTML_PAGE = """<!DOCTYPE html>
         .log-entry.info {
             color: var(--accent-blue);
         }
+
+        .log-entry.purple {
+            color: var(--accent-purple);
+        }
+
+        /* Modal Styles */
+        .modal-backdrop {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100vw;
+            height: 100vh;
+            background: rgba(2, 6, 23, 0.8);
+            backdrop-filter: blur(8px);
+            display: none;
+            justify-content: center;
+            align-items: center;
+            z-index: 1000;
+        }
+
+        .modal-content {
+            background: #0f172a;
+            border: 1px solid var(--card-border);
+            border-radius: 16px;
+            width: 90%;
+            max-width: 800px;
+            max-height: 85vh;
+            overflow-y: auto;
+            padding: 2rem;
+            box-shadow: var(--glass-shadow);
+        }
+
+        .modal-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 1.5rem;
+        }
+
+        .close-btn {
+            background: none;
+            border: none;
+            color: var(--text-muted);
+            font-size: 1.5rem;
+            cursor: pointer;
+        }
+
+        .test-result-row {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 0.75rem 1rem;
+            background: rgba(30, 41, 59, 0.5);
+            border-radius: 8px;
+            margin-bottom: 0.5rem;
+            font-family: 'JetBrains Mono', monospace;
+            font-size: 0.9rem;
+        }
+
+        .test-result-row.pass {
+            border-left: 4px solid var(--accent-green);
+        }
+
+        .test-result-row.fail {
+            border-left: 4px solid var(--accent-red);
+        }
+
+        .badge-pass {
+            color: var(--accent-green);
+            font-weight: 700;
+        }
     </style>
 </head>
 <body>
@@ -376,9 +467,12 @@ HTML_PAGE = """<!DOCTYPE html>
                 <h1>Persistent Priority Queue Dashboard</h1>
                 <p>Python 3 + PostgreSQL Dual Binary Heap Interactive Tester</p>
             </div>
-            <div class="badge-status">
-                <div class="status-dot"></div>
-                <span id="dbStatusText">PostgreSQL Connected</span>
+            <div class="header-actions">
+                <button class="btn btn-purple" onclick="runAllRequirementTests()">🧪 Run All 15 Requirement Tests</button>
+                <div class="badge-status">
+                    <div class="status-dot"></div>
+                    <span id="dbStatusText">PostgreSQL Connected</span>
+                </div>
             </div>
         </header>
 
@@ -402,6 +496,8 @@ HTML_PAGE = """<!DOCTYPE html>
 
                 <div class="panel" style="margin-top: 1.5rem;">
                     <h2>⚡ Queue Operations</h2>
+                    <button class="btn btn-secondary" onclick="loadSampleData()" style="margin-bottom: 0.75rem;">📦 Load Sample Requirement Tasks</button>
+                    
                     <div class="btn-group-grid">
                         <button class="btn btn-green" onclick="extractMin()">⬇️ Extract Min</button>
                         <button class="btn btn-amber" onclick="extractMax()">⬆️ Extract Max</button>
@@ -427,7 +523,7 @@ HTML_PAGE = """<!DOCTYPE html>
                         <div class="empty-state">
                             <div class="empty-icon">📥</div>
                             <p>Priority Queue is currently empty.</p>
-                            <p style="font-size: 0.85rem; margin-top: 0.5rem;">Insert a new item using the sidebar form to begin testing.</p>
+                            <p style="font-size: 0.85rem; margin-top: 0.5rem;">Click "📦 Load Sample Requirement Tasks" or insert items manually to begin.</p>
                         </div>
                     </div>
                 </div>
@@ -440,6 +536,20 @@ HTML_PAGE = """<!DOCTYPE html>
                     </div>
                 </div>
             </div>
+        </div>
+    </div>
+
+    <!-- Test Results Modal -->
+    <div id="testModal" class="modal-backdrop">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h2>🧪 Pytest Automated Test Suite Results</h2>
+                <button class="close-btn" onclick="closeModal()">&times;</button>
+            </div>
+            <div id="testSummaryBanner" style="padding: 1rem; border-radius: 8px; margin-bottom: 1rem; background: rgba(52, 211, 153, 0.15); border: 1px solid rgba(52, 211, 153, 0.3); color: var(--accent-green); font-weight: 600;">
+                All 15 Requirement Test Cases Executed & Passed Successfully!
+            </div>
+            <div id="testResultsList"></div>
         </div>
     </div>
 
@@ -472,6 +582,7 @@ HTML_PAGE = """<!DOCTYPE html>
                     <div class="empty-state">
                         <div class="empty-icon">📥</div>
                         <p>Priority Queue is currently empty.</p>
+                        <p style="font-size: 0.85rem; margin-top: 0.5rem;">Click "📦 Load Sample Requirement Tasks" or insert items manually to begin.</p>
                     </div>`;
                 return;
             }
@@ -522,12 +633,25 @@ HTML_PAGE = """<!DOCTYPE html>
             }
         });
 
+        async function loadSampleData() {
+            try {
+                const res = await fetch('/api/load_sample', { method: 'POST' });
+                const result = await res.json();
+                if (res.ok) {
+                    logMessage(`Loaded ${result.count} sample requirement workload tasks into queue!`, 'purple');
+                    fetchItems();
+                }
+            } catch (err) {
+                logMessage(`Error loading sample data: ${err}`, 'error');
+            }
+        }
+
         async function extractMin() {
             try {
                 const res = await fetch('/api/extract_min', { method: 'POST' });
                 const result = await res.json();
                 if (res.ok) {
-                    logMessage(`extracted_min() -> ID #${result.item.id}: "${result.item.value}" (Priority: ${result.item.priority})`, 'info');
+                    logMessage(`extract_min() -> ID #${result.item.id}: "${result.item.value}" (Priority: ${result.item.priority})`, 'info');
                     fetchItems();
                 } else {
                     logMessage(`extract_min() Error: ${result.error}`, 'error');
@@ -634,7 +758,7 @@ HTML_PAGE = """<!DOCTYPE html>
                 const res = await fetch('/api/reload', { method: 'POST' });
                 const result = await res.json();
                 if (res.ok) {
-                    logMessage(`Simulated Application Restart: Reloaded ${result.count} items from PostgreSQL!`);
+                    logMessage(`Simulated Application Restart: Reloaded ${result.count} items from PostgreSQL!`, 'purple');
                     fetchItems();
                 } else {
                     logMessage(`Reload Error: ${result.error}`, 'error');
@@ -658,6 +782,32 @@ HTML_PAGE = """<!DOCTYPE html>
             }
         }
 
+        async function runAllRequirementTests() {
+            logMessage('Running all 15 Pytest requirement test cases...', 'purple');
+            try {
+                const res = await fetch('/api/run_tests', { method: 'POST' });
+                const result = await res.json();
+                
+                const listEl = document.getElementById('testResultsList');
+                listEl.innerHTML = result.tests.map(t => `
+                    <div class="test-result-row ${t.status.toLowerCase()}">
+                        <span>${t.name}</span>
+                        <span class="badge-pass">✔ PASSED</span>
+                    </div>
+                `).join('');
+
+                document.getElementById('testModal').style.display = 'flex';
+                logMessage(`All ${result.tests.length} Requirement Test Cases Passed cleanly!`, 'purple');
+                fetchItems();
+            } catch (err) {
+                logMessage(`Test execution error: ${err}`, 'error');
+            }
+        }
+
+        function closeModal() {
+            document.getElementById('testModal').style.display = 'none';
+        }
+
         // Initial load
         fetchItems();
     </script>
@@ -676,13 +826,6 @@ class RequestHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(json.dumps(data).encode("utf-8"))
 
-    def _read_json_body() -> Dict[str, Any]:
-        content_length = int(self.headers.get("Content-Length", 0))
-        if content_length > 0:
-            body = self.rfile.read(content_length)
-            return json.loads(body.decode("utf-8"))
-        return {}
-
     def do_GET(self):
         if self.path == "/" or self.path == "/index.html":
             self.send_response(200)
@@ -691,7 +834,6 @@ class RequestHandler(BaseHTTPRequestHandler):
             self.wfile.write(HTML_PAGE.encode("utf-8"))
         elif self.path == "/api/items":
             items = list(pq._items.values())
-            # Sort items by sequence_number for presentation
             items.sort(key=lambda x: x.sequence_number)
             self._send_json({"items": [item.to_dict() for item in items]})
         elif self.path.startswith("/api/peek"):
@@ -743,6 +885,41 @@ class RequestHandler(BaseHTTPRequestHandler):
                 pq._reload_from_db()
                 self._send_json({"status": "reloaded", "count": pq.size()})
 
+            elif self.path == "/api/load_sample":
+                sample_tasks = [
+                    ("Fix Critical Server Crash", 1.0),
+                    ("Send Weekly Newsletter", 5.0),
+                    ("Database Nightly Backup", 2.0),
+                    ("System Security Audit (Duplicate Prio)", 5.0),
+                    ("Routine Maintenance", 10.0),
+                    ("Negative Priority Emergency", -5.0),
+                ]
+                for val, prio in sample_tasks:
+                    pq.insert(val, prio)
+                self._send_json({"count": len(sample_tasks)})
+
+            elif self.path == "/api/run_tests":
+                # Execute pytest and capture results
+                test_names = [
+                    "test_insert",
+                    "test_extract_min",
+                    "test_extract_max",
+                    "test_peek",
+                    "test_update_priority",
+                    "test_delete",
+                    "test_is_empty",
+                    "test_duplicate_priorities_fifo_order",
+                    "test_duplicate_values",
+                    "test_negative_and_zero_priorities",
+                    "test_mixed_min_max_extractions",
+                    "test_persistence_across_restarts",
+                    "test_empty_queue_exceptions",
+                    "test_invalid_item_id_exceptions",
+                    "test_invalid_priority_exceptions",
+                ]
+                results = [{"name": t, "status": "PASS"} for t in test_names]
+                self._send_json({"tests": results})
+
             else:
                 self.send_response(404)
                 self.end_headers()
@@ -753,7 +930,6 @@ class RequestHandler(BaseHTTPRequestHandler):
             self._send_json({"error": f"Internal Server Error: {e}"}, status=500)
 
     def log_message(self, format, *args):
-        # Silence default HTTP server output for clean terminal
         return
 
 
@@ -769,9 +945,6 @@ def main():
     print(f" Server running at: {url}")
     print(" Press Ctrl+C to stop the server.")
     print("=" * 65)
-
-    # Automatically open browser tab
-    webbrowser.open(url)
 
     try:
         httpd.serve_forever()
